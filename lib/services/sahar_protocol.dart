@@ -10,6 +10,10 @@ import 'dart:math';
 ///   cry   {crying}       تغيّر حالة البكاء (true = يبكي، false = عاد للنوم).
 ///   audio {data}         مقطع صوت PCM خام مشفّر base64.
 ///   talk  {data}         مقطع صوت من الوالد إلى الطفل (تحدث إلى طفلك).
+///   lullaby {name, on}   أمر تهويدة عن بُعد: الوالد يطلب من هاتف الطفل
+///                        تشغيل تهويدة محلياً (on=true) أو إيقافها (false).
+///                        بلا هذا النوع كان زر التهويدة عند الوالد يشغّلها
+///                        في هاتفه هو فقط ولا تصل للطفل أبداً.
 ///   bye   {}             إغلاق ودود للاتصال.
 class SaharMessage {
   final String type;
@@ -50,10 +54,15 @@ class SaharMessage {
   factory SaharMessage.talk(List<int> pcmBytes) =>
       SaharMessage('talk', {'data': base64Encode(pcmBytes)});
 
+  factory SaharMessage.lullaby(String asset, bool on) =>
+      SaharMessage('lullaby', {'name': asset, 'on': on});
+
   factory SaharMessage.bye() => const SaharMessage('bye');
 
   double get levelValue => (data['value'] as num?)?.toDouble() ?? 0.0;
   bool get cryingValue => data['crying'] as bool? ?? false;
+  String get lullabyName => data['name'] as String? ?? '';
+  bool get lullabyOn => data['on'] as bool? ?? false;
   String get reason => data['reason'] as String? ?? '';
   String get code => data['code'] as String? ?? '';
 }
