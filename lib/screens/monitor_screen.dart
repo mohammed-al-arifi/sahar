@@ -291,11 +291,20 @@ class _LullabiesPanel extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: lullabies.map((item) {
-                final playing = session.audio.currentLullaby == item.$2 &&
-                    session.audio.lullabyPlaying;
+                // عند الوالد: الزر يرسل أمراً فيشغّل التهويدة عند الطفل،
+                // ولا يشغّلها في هاتف الوالد نفسه.
+                // عند الطفل: الزر يشغّلها محلياً كما قبل.
+                final playing = session.isReceiver
+                    ? session.remoteLullabyAsset == item.$2
+                    : (session.audio.currentLullaby == item.$2 &&
+                        session.audio.lullabyPlaying);
                 return ElevatedButton(
                   onPressed: () async {
-                    await session.audio.toggleLullaby(item.$2);
+                    if (session.isReceiver) {
+                      await session.toggleRemoteLullaby(item.$2);
+                    } else {
+                      await session.audio.toggleLullaby(item.$2);
+                    }
                     session.refreshUi();
                   },
                   style: ElevatedButton.styleFrom(
@@ -303,7 +312,13 @@ class _LullabiesPanel extends StatelessWidget {
                         ? const Color(0xFF0E7D7A)
                         : const Color(0xFF1B2A4A),
                   ),
-                  child: Text(playing ? '${item.$1} — يعمل' : item.$1),
+                  child: Text(
+                    playing
+                        ? (session.isReceiver
+                            ? '${item.$1} — يعمل عند الطفل'
+                            : '${item.$1} — يعمل')
+                        : item.$1,
+                  ),
                 );
               }).toList(),
             ),
