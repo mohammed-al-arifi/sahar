@@ -66,11 +66,12 @@ class SaharSession extends ChangeNotifier {
   StreamSubscription<String>? _rejectionSub;
   StreamSubscription<DiscoveredServer>? _discoverySub;
 
-  final _audioPcmController = StreamController<Uint8List>.broadcast();
-  final _talkPcmController = StreamController<Uint8List>.broadcast();
-  bool _livePlaying = false;
-  bool _talkPlaying = false;
   bool _talking = false;
+
+  /// التهويدة التي طلب الوالد تشغيلها عند الطفل (طرف المستقبل).
+  /// null = لا تهويدة عن بُعد تعمل الآن.
+  String? remoteLullabyAsset;
+  bool get remoteLullabyPlaying => remoteLullabyAsset != null;
 
   // ---------------------------------------------------------------- دور --
   void selectRole(SaharRole r) {
@@ -154,14 +155,19 @@ class SaharSession extends ChangeNotifier {
     if (msg.type == 'talk') {
       try {
         final bytes = base64Decode(msg.data['data'] as String? ?? '');
-        _talkPcmController.add(bytes);
-        if (!_talkPlaying) {
-          _talkPlaying = true;
-          audio.startLivePlayback(_talkPcmController.stream).then((ok) {
-            if (!ok) _talkPlaying = false;
-          });
-        }
+        // تشغيل فوري متدفق عبر flutter_sound (لا انتظار لاكتمال البث).
+        audio.feedTalk(bytes);
       } catch (_) {}
+    } else if (msg.type == 'lullaby') {
+      // أمر تهويدة عن بُعد من الوالد: تشغيلها/إيقافها هنا في هاتف الطفل.
+      if (msg.lullabyOn && msg.lullabyName.isNotEmpty) {
+        _log('الوالد شغّل تهويدة');
+        audio.playLullaby(msg.lullabyName);
+      } else {
+        _log('الوالد أوقف التهويدة');
+        audio.stopLullaby();
+      }
+      notifyListeners();
     }
   }
 
@@ -252,13 +258,8 @@ class SaharSession extends ChangeNotifier {
         if (!remoteSoundOn) break;
         try {
           final bytes = base64Decode(msg.data['data'] as String? ?? '');
-          _audioPcmController.add(bytes);
-          if (!_livePlaying) {
-            _livePlaying = true;
-            audio.startLivePlayback(_audioPcmController.stream).then((ok) {
-              if (!ok) _livePlaying = false;
-            });
-          }
+          // تشغيل فوري متدفق عبر flutter_sound (لا انتظار لاكتمال البث).
+          audio.feedLive(bytes);
         } catch (_) {}
         break;
     }
@@ -293,11 +294,16 @@ class SaharSession extends ChangeNotifier {
     final ok = await mic.start();
     if (!ok) return false;
     _talking = true;
-    _pcmSub = mic.pcmController.stream.listen((chunk) {
-      _client?.send(SaharMessage.talk(chunk));
-    });
+    _pcmSub = mic.pcmController.stream.listen(sendTalkChunk);
     notifyListeners();
     return true;
+  }
+
+  /// إرسال مقطع صوت واحد من الوالد إلى الطفل (يستخدمها startTalk
+  /// لكل مقطع ميكروفون، وتستخدمها الاختبارات لمسار talk كاملاً).
+  void sendTalkChunk(Uint8List chunk) {
+    if (!connected) return;
+    _client?.send(SaharMessage.talk(chunk));
   }
 
   Future<void> stopTalk() async {
@@ -310,12 +316,28 @@ class SaharSession extends ChangeNotifier {
 
   bool get isTalking => _talking;
 
+  /// زر التهويدة عند الوالد: يرسل أمراً إلى هاتف الطفل فيشغّلها
+  /// هناك محلياً (أو يوقفها عند الضغط مرة ثانية). لا يشغّلها في
+  /// هاتف الوالد نفسه — هذا كان خطأ الإصدار السابق.
+  /// يرجع false إن لم يكن متصلاً.
+  Future<bool> toggleRemoteLullaby(String asset) async {
+    if (!isReceiver || !connected || _client == null) return false;
+    if (remoteLullabyAsset == asset) {
+      _client!.send(SaharMessage.lullaby(asset, false));
+      remoteLullabyAsset = null;
+    } else {
+      _client!.send(SaharMessage.lullaby(asset, true));
+      remoteLullabyAsset = asset;
+    }
+    notifyListeners();
+    return true;
+  }
+
   // ------------------------------------------------------------ متنوع --
   void setRemoteSound(bool on) {
     remoteSoundOn = on;
     if (!on) {
-      _livePlaying = false;
-      audio.stopLivePlayback();
+      audio.stopLiveStream();
     }
     notifyListeners();
   }
@@ -364,10 +386,11 @@ class SaharSession extends ChangeNotifier {
     await _server?.stop();
     _client = null;
     _server = null;
-    _livePlaying = false;
-    _talkPlaying = false;
+    remoteLullabyAsset = null;
+    await audio.stopLiveStream();
+    await audio.stopTalkStream();
+    await audio.stopLullaby();
     await audio.stopAlert();
-    await audio.stopLivePlayback();
     connected = false;
     isCrying = false;
     level = 0.0;
@@ -385,8 +408,6 @@ class SaharSession extends ChangeNotifier {
   @override
   void dispose() {
     disconnect();
-    _audioPcmController.close();
-    _talkPcmController.close();
     audio.dispose();
     super.dispose();
   }
