@@ -55,6 +55,42 @@ void main() {
     expect(client.isConnected, isFalse);
   });
 
+  test('رسالة audio تذهب من السيرفر إلى العميل بالبايتات نفسها', () async {
+    final client = SaharClientImpl();
+    await client.connect('127.0.0.1', SaharPorts.tcp, server.pin);
+    final received = <SaharMessage>[];
+    final sub = client.messages.listen(received.add);
+    final bytes = [0, 10, 20, 30, 200, 255, 5, 6];
+    server.broadcast(SaharMessage.audio(bytes));
+    await Future.delayed(const Duration(milliseconds: 500));
+    final audioMsgs = received.where((m) => m.type == 'audio').toList();
+    expect(audioMsgs, isNotEmpty);
+    // فك base64 كما تفعل الجلسة عند الاستقبال.
+    final decoded = base64Decode(audioMsgs.first.data['data'] as String);
+    expect(decoded, bytes);
+    await sub.cancel();
+    await client.disconnect();
+  });
+
+  test('أمر lullaby يذهب من العميل إلى السيرفر ذهاباً وإيقافاً', () async {
+    final client = SaharClientImpl();
+    await client.connect('127.0.0.1', SaharPorts.tcp, server.pin);
+    final serverReceived = <SaharMessage>[];
+    final serverSub = server.messages.listen(serverReceived.add);
+    client.send(SaharMessage.lullaby('assets/rain.wav', true));
+    await Future.delayed(const Duration(milliseconds: 300));
+    client.send(SaharMessage.lullaby('assets/rain.wav', false));
+    await Future.delayed(const Duration(milliseconds: 300));
+    final lullabies =
+        serverReceived.where((m) => m.type == 'lullaby').toList();
+    expect(lullabies.length, 2);
+    expect(lullabies[0].lullabyName, 'assets/rain.wav');
+    expect(lullabies[0].lullabyOn, isTrue);
+    expect(lullabies[1].lullabyOn, isFalse);
+    await serverSub.cancel();
+    await client.disconnect();
+  });
+
   test('عميل برمز خاطئ يُرفض ويُغلق اتصاله', () async {
     final wrongPin = server.pin == '0000' ? '0001' : '0000';
     final client = SaharClientImpl();
